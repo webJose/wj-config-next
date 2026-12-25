@@ -1,0 +1,22 @@
+{
+  "name": "wj-config-next",
+  "version": "1.0.0",
+  "description": "PoC for wj-config",
+  "keywords": [
+    "wj-config",
+    "config"
+  ],
+  "license": "MIT",
+  "author": "José Pablo Ramírez Vargas",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "test": "npx tstyche",
+    "test:watch": "npx tstyche --watch --verbose"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tstyche": "^8.0.0",
+    "typescript": "^6.0.3"
+  }
+}
