@@ -64,8 +64,8 @@ export type HasHost = {
     host: string;
 };
 
-export type HasRootPath = {
-    rootPath: string;
+export type HasBasePath = {
+    basePath: string;
 };
 
 /**
@@ -81,6 +81,8 @@ export type UrlSectionReserved = {
     host?: string;
     /**
      * The port of the URL.
+     * 
+     * **NOTE**:  Browser projects inherit the port from the current location by default.
      */
     port?: number;
     /**
@@ -88,9 +90,9 @@ export type UrlSectionReserved = {
      */
     scheme?: string;
     /**
-     * The root path of the URL.
+     * The base path the section contributes to the URL.
      */
-    rootPath?: string;
+    basePath?: string;
 };
 
 export type UrlBuilderSection<T, TUrl extends keyof T> = {
@@ -109,7 +111,7 @@ export type UrlBuilderSection<T, TUrl extends keyof T> = {
 
 export type UrlBuilderSectionWithCheck<T, TUrl extends keyof T> = T extends HasHost
     ? UrlBuilderSection<T, TUrl>
-    : T extends HasRootPath
+    : T extends HasBasePath
       ? UrlBuilderSection<T, TUrl>
       : T extends Record<string, any>
         ? {
@@ -157,7 +159,7 @@ const config = await builder
     .addObject<{ db?: { server: string } }>({ db: { server: "abc.local" } })
     .addObject({
         api: {
-            rootPath: "/api",
+            basePath: "/api",
             users: {
                 all: "",
                 single: "/{id}",
@@ -178,9 +180,9 @@ const xconfig = await xb
             b
                 .addObject({
                     api: {
-                        rootPath: "/api",
+                        basePath: "/api",
                         users: {
-                            rootPath: "/users",
+                            basePath: "/users",
                             all: "",
                             single: "/{id}",
                         },
@@ -190,9 +192,9 @@ const xconfig = await xb
     )
     // .addObject({
     //   api: {
-    //     rootPath: '/api',
+    //     basePath: '/api',
     //     users: {
-    //       rootPath: '/users',
+    //       basePath: '/users',
     //       all: '',
     //       single: '/{id}'
     //     }
