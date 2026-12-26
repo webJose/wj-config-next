@@ -45,8 +45,6 @@ export type ConditionedMerge<T, NewT> = {
 
 type Predicate = () => boolean;
 
-type ExtractAdded<T> = T extends BBase<any, any, infer A> ? A : never;
-
 export type RouteValuesFn = (name: string) => any;
 
 export type RouteReplacementArg = Record<string, any> | any[] | RouteValuesFn;
@@ -75,13 +73,13 @@ export type HasBasePath = {
 export type UrlSectionReserved = {
     /**
      * The host of the URL.
-     * 
+     *
      * **NOTE**:  Browser projects inherit the host from the current location by default.
      */
     host?: string;
     /**
      * The port of the URL.
-     * 
+     *
      * **NOTE**:  Browser projects inherit the port from the current location by default.
      */
     port?: number;
@@ -127,28 +125,251 @@ export type Result<T> = T extends object
           }
     : T;
 
-interface BBase<FB extends BBase = never, T = {}, A = {}> {
-    addObject<N>(obj: N): BBase<FB, Merge<T, N>, Merge<A, N>>;
-    addObject<N>(fn: () => N | Promise<N>): BBase<FB, Merge<T, N>, Merge<A, N>>;
-    when<R extends BBase<FB, any, any>>(
-        p: Predicate,
-        fn: (b: BBase<FB, {}, {}>) => R,
-    ): BBase<FB, ConditionedMerge<T, ExtractAdded<R>>, ConditionedMerge<A, ExtractAdded<R>>>;
-    configure<U>(fn: (c: T) => U): BBase<FB, U, A>;
+/**
+ * Defines the shape of configuration-tracing objects.
+ */
+export interface Trace {
+    [x: string]: IDataSourceInfo | Trace;
+}
+
+/**
+ * Represents the internal structure used to store tracing information for configuration objects.
+ */
+type _Traced = {
+    /**
+     * Trace information for the configuration object, detailing the sources of each value.
+     */
+    _trace: Trace;
+    /**
+     * Qualified data sources that contributed to the configuration object.
+     */
+    _qualifiedDs: IDataSourceInfo[];
+};
+
+/**
+ * Defines the structure of objects that have been traced for configuration sources, including 
+ * trace information and qualified data sources.
+ */
+export type Traced<T> = T & _Traced;
+
+/**
+ * Defines the structure of objects that may have been traced for configuration sources, including 
+ * trace information and qualified data sources.
+ */
+export type TracedPartial<T> = T & Partial<_Traced>;
+
+type ExtractAdded<T> = T extends IBuilderBase<any, any, infer A> ? A : never;
+
+/**
+ * Defines the capabilities required from data source information objects used in value tracing.
+ */
+export interface IDataSourceInfo {
+    /**
+     * Provides the name of the data source instance that can be used in messages and logs.
+     */
+    name: string;
+
+    /**
+     * Index (position) of the data source object in the builder's list of data sources.
+     */
+    index?: number;
+}
+
+/**
+ * Defines the capabilities required from data sources.
+ */
+export interface IDataSource<T> extends IDataSourceInfo {
+    /**
+     * Asynchronously obtains the object that will be used as building block in the creation of the final 
+     * configuration object.
+     */
+    getObject(): Promise<T>;
+
+    /**
+     * Returns a data source information object on demand.  This is used when building a configuration object with 
+     * value tracing.
+     */
+    trace(): IDataSourceInfo;
+}
+
+interface BuilderKind {
+    T: unknown;
+    A: unknown;
+    type: unknown;
+}
+
+type Apply<K extends BuilderKind, T, A> = (K & { T: T; A: A })["type"];
+
+declare const addedField: unique symbol;
+
+/**
+ * Base builder interface that defines the core methods for building configuration objects.
+ */
+interface IBuilderBase<K extends BuilderKind, T = {}, A = {}> {
+    [addedField]?: A;
+    /**
+     * Adds the provided data source to the collection of data sources that will be used to build the 
+     * configuration object.
+     * @param dataSource The data source to include.
+     */
+    add<N>(dataSource: IDataSource<N>): Apply<K, Merge<T, N>, Merge<A, N>>;
+    /**
+     * Adds the specified object to the collection of data sources that will be used to build the configuration 
+     * object.
+     * @param obj Data object to include as part of the final configuration data, or a function that returns said 
+     * object.
+     */
+    addObject<N>(obj: N | (() => N | Promise<N>)): Apply<K, Merge<T, N>, Merge<A, N>>;
+    /**
+     * Conditions building steps based on the provided predicate.
+     * @param predicate Predicate function that is run whenever the build function runs.  If the predicate returns 
+     * true, the subsequent building steps will be executed; if it returns false, they will be skipped.
+     * @param fn Function that executes whenever the predicate returns true, applying any build steps to the final 
+     * configuration object.
+     * 
+     * @example
+     * ```ts
+     * const config = wjConfig()
+     *   .when(
+     *     () => Math.random() > 0.5,
+     *     (b) => b
+     *       .addObject({ lucky: true })
+     *       .configure(c => ({ ...c, luckyWhen: new Date() }))
+     *   )
+     *   .build();
+     * ```
+     * 
+     * The example adds two building steps, and the resulting configuration type will be:
+     * ```ts
+     * {
+     *   lucky?: boolean,
+     *   luckyWhen?: Date,
+     * }
+     * ```
+     * 
+     * The properties are optional because TypeScript cannot know if the condition will be met in runtime.
+     */
+    when<R extends Apply<K, any, any>>(
+        predicate: Predicate,
+        fn: (b: Apply<K, T, {}>) => R,
+    ): Apply<K, ConditionedMerge<T, ExtractAdded<R>>, ConditionedMerge<A, ExtractAdded<R>>>;
+    /**
+     * Building step that allows arbitrary modifications to the configuration object.
+     * @param fn Modification function.  It receives the current configuration object as configured so far in the 
+     * builder chain, and is allowed to return pretty much anything.
+     * 
+     * Normally used to concatenate values such as scopes for SSO authentication, or to transform ISO8601 date strings 
+     * into Date objects.
+     * 
+     * @example
+     * ```json
+     * {
+     *   "sso": {
+     *     "auth": {
+     *       "clientId": "12345678-1234-1234-1234-123456789012",
+     *       "redirectUri": "/",
+     *       "authority": "https://login.microsoftonline.com/common",
+     *       "clientCapabilities": [ "CP1" ]
+     *     },
+     *     "scopes": [ "some.api.access" ]
+*        }
+     * }
+     * ```
+     * 
+     * ```ts
+     * const config = await wjConfig()
+     *   .addObject(exampleJsonAbove)
+     *   .configure(c => ({ 
+     *     ...c,
+     *     sso: {
+     *       ...c.sso,
+     *       scopes: c.sso.scopes.map(s => `api://${c.sso.auth.clientId}/${s}`)
+     *     } 
+     *   }))
+     *   .build();
+     * ```
+     * 
+     * Now `config.sso.scopes` will contain the transformed scopes with the API client ID prefixed and ready to be 
+     * used, all while not repeating the client ID manually for each scope:  DRY configuration.
+     */
+    configure<U>(fn: (c: T) => U): Apply<K, U, U>;
+    /**
+     * Creates URL-building functions in the final configuration object for URL's defined according to the wj-config 
+     * standard.
+     * @param propertyNames Property name or a list of property names whose values are expected to be objects that 
+     * contain host, port, scheme or base path data at some point in their child hierarchy.
+     * @param routeValueRegExp Optional regular expression used to identify replaceable route values.  If this is not 
+     * provided, then the default regular expression will match route values of the form {<route value name>}, such as 
+     * {code} or {id}.
+     */
     createUrlFunctions<TUrl extends keyof T>(
-        wsPropertyNames: TUrl | TUrl[],
+        propertyNames: TUrl | TUrl[],
         routeValueRegExp?: RegExp,
-    ): BBase<
-        FB,
+    ): Apply<
+        K,
         Omit<T, TUrl> & UrlBuilderSectionWithCheck<T, TUrl>,
         Omit<A, TUrl> & UrlBuilderSectionWithCheck<A, TUrl extends keyof A ? TUrl : never>
     >;
-    build(): Promise<Result<T>>;
+    /**
+     * Asynchronously builds the final configuration object.
+     * @param traceValueSources Optional boolean indicating whether to include tracing information in the resulting 
+     * configuration object.
+     * 
+     * **Note:** The properties `_trace` and `_qualifiedDs` in the resultant configuration object will show up as 
+     * optional if a Boolean expression was used to determine whether tracing information should be included, such as 
+     * `env.isDevelopment()` to only trace while developing.  If you're always tracing, pass the constant value `true` 
+     * to the `traceValueSources` parameter.  This way TypeScript will be certain the tracing information will be 
+     * included in the resulting type and `_trace` and `_qualifiedDs` will not show up as optional.
+     */
+    build(traceValueSources?: false): Promise<Result<T>>;
+    /**
+     * Asynchronously builds the final configuration object.
+     * @param traceValueSources Optional boolean indicating whether to include tracing information in the resulting 
+     * configuration object.
+     * 
+     * **Note:** The properties `_trace` and `_qualifiedDs` in the resultant configuration object will show up as 
+     * optional if a Boolean expression was used to determine whether tracing information should be included, such as 
+     * `env.isDevelopment()` to only trace while developing.  If you're always tracing, pass the constant value `true` 
+     * to the `traceValueSources` parameter.  This way TypeScript will be certain the tracing information will be 
+     * included in the resulting type and `_trace` and `_qualifiedDs` will not show up as optional.
+     */
+    build(traceValueSources: true): Promise<Result<Traced<T>>>;
+    /**
+     * Asynchronously builds the final configuration object.
+     * @param traceValueSources Optional boolean indicating whether to include tracing information in the resulting 
+     * configuration object.
+     * 
+     * **Note:** The properties `_trace` and `_qualifiedDs` in the resultant configuration object will show up as 
+     * optional if a Boolean expression was used to determine whether tracing information should be included, such as 
+     * `env.isDevelopment()` to only trace while developing.  If you're always tracing, pass the constant value `true` 
+     * to the `traceValueSources` parameter.  This way TypeScript will be certain the tracing information will be 
+     * included in the resulting type and `_trace` and `_qualifiedDs` will not show up as optional.
+     */
+    build(traceValueSources?: boolean): Promise<Result<TracedPartial<T>>>;
 }
 
-interface XBuilder extends BBase<XBuilder> {}
+interface StockBuilderKind extends BuilderKind {
+    type: IBuilder<this["T"], this["A"]>;
+}
 
-declare const builder: XBuilder;
+interface IBuilder<T = {}, A = {}> extends IBuilderBase<StockBuilderKind, T, A> {
+    includeEnvironment(): IEnvAwareBuilder<T, A>;
+}
+
+interface EnvAwareBuilderKind extends BuilderKind {
+    type: IEnvAwareBuilder<this["T"], this["A"]>;
+}
+
+type EnvPredicate = (env: string) => boolean;
+
+interface IEnvAwareBuilder<T = {}, A = {}> extends IBuilderBase<EnvAwareBuilderKind, T, A> {
+    when<R extends IEnvAwareBuilder<any, any>>(
+        p: EnvPredicate,
+        fn: (b: IEnvAwareBuilder<T, {}>) => R,
+    ): Apply<EnvAwareBuilderKind, ConditionedMerge<T, ExtractAdded<R>>, ConditionedMerge<A, ExtractAdded<R>>>;
+}
+
+declare const builder: IBuilder;
 
 const config = await builder
     .addObject({ a: 1 })
@@ -156,7 +377,7 @@ const config = await builder
         () => true,
         (b) => b.addObject({ b: false, db: { port: 333 } }).addObject({ c: "a" }),
     )
-    .addObject<{ db?: { server: string } }>({ db: { server: "abc.local" } })
+    .addObject({ db: { server: "abc.local" } })
     .addObject({
         api: {
             basePath: "/api",
@@ -166,16 +387,19 @@ const config = await builder
             },
         },
     })
-    .configure((c) => (((c as any).added = "yes"), c as Merge<typeof c, { added: string }>))
+    .configure((c) => ({
+        ...c,
+        added: "yes",
+    }))
     .createUrlFunctions("api")
     .build();
 
-declare const xb: XBuilder;
+declare const eb: IEnvAwareBuilder;
 
-const xconfig = await xb
+const eConfig = await eb
     .addObject({ a: 1 })
     .when(
-        () => true,
+        (e) => e === 'production',
         (b) =>
             b
                 .addObject({
@@ -190,17 +414,10 @@ const xconfig = await xb
                 })
                 .createUrlFunctions("api"),
     )
-    // .addObject({
-    //   api: {
-    //     basePath: '/api',
-    //     users: {
-    //       basePath: '/users',
-    //       all: '',
-    //       single: '/{id}'
-    //     }
-    //   }
-    // })
-    // .createUrlFunctions('api')
+    .when(
+        (e) => e === "production",
+        (b) => b.addObject({ prod: true }),
+    )
     .build();
 
-xconfig.api?.users.single();
+eConfig.api?.users.single();
