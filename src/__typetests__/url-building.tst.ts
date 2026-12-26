@@ -1,5 +1,5 @@
 import { describe, test, expect } from "tstyche";
-import type { RouteValuesFn, RouteReplacementArg, QueryStringArg, UrlBuilderFn, UrlBuilderSectionWithCheck, Result } from "../types.js";
+import type { RouteValuesFn, RouteReplacementArg, QueryStringArg, UrlBuilderFn, UrlBuilderSectionWithCheck, Result, UrlSectionReserved, UrlBuilderSection } from "../types.js";
 
 describe("URL Building", () => {
     test("RouteReplacementArg should accept arrays, objects, and functions.", () => {
@@ -57,6 +57,64 @@ describe("URL Building", () => {
                 "a": 1
             };
             expect<UrlBuilderSectionWithCheck<typeof section, keyof typeof section>>().type.toHaveProperty("buildUrl");
+        });
+        test("Should transform a section with a host property.", () => {
+            const section = {
+                host: "https://example.com",
+                "a": 1
+            };
+            expect<UrlBuilderSectionWithCheck<typeof section, keyof typeof section>>().type.toHaveProperty("buildUrl");
+        });
+        test("Should pass on transformation if no host or base path is present.", () => {
+            const section = {
+                "a": 1
+            };
+            expect<UrlBuilderSectionWithCheck<typeof section, keyof typeof section>>().type.toBeAssignableFrom(section);
+        });
+        test("Should recursively transform nested sections.", () => {
+            const section = {
+                nested: {
+                    basePath: "/api",
+                    "a": 1
+                }
+            };
+            expect<UrlBuilderSectionWithCheck<typeof section, keyof typeof section>['nested']>().type.toHaveProperty("buildUrl");
+        });
+    });
+    describe("UrlBuilderSection", () => {
+        test("Should preserve the types of all reserved property names.", () => {
+            type Section = UrlSectionReserved & {
+                home: string;
+            }
+            expect<UrlBuilderSection<Section, keyof Section>>().type.toBeAssignableTo<UrlSectionReserved>();
+        });
+        test("Should preserve properties whose name start with an underscore.", () => {
+            type Section = {
+                _setting: string;
+            }
+            expect<UrlBuilderSection<Section, keyof Section>['_setting']>().type.toBe<string>();
+        });
+        test("Should preserve properties whose type is not string.", () => {
+            type Section = {
+                count: number;
+                flag: boolean;
+            }
+            expect<UrlBuilderSection<Section, keyof Section>['count']>().type.toBe<number>();
+            expect<UrlBuilderSection<Section, keyof Section>['flag']>().type.toBe<boolean>();
+        });
+        test("Should transform string properties into URL-building functions.", () => {
+            type Section = {
+                path: string;
+            }
+            expect<UrlBuilderSection<Section, keyof Section>['path']>().type.toBe<UrlBuilderFn>();
+        });
+        test("Should recursively transform nested sections.", () => {
+            type Section = {
+                nested: {
+                    path: string;
+                }
+            }
+            expect<UrlBuilderSection<Section, keyof Section>['nested']>().type.toHaveProperty("buildUrl");
         });
     });
 });
